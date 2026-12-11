@@ -19,10 +19,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate {
         HotKeyManager.shared.handler = { [weak self] action in self?.capture.perform(action) }
         HotKeyManager.shared.registerAll()
 
-        if !ScreenCapturer.hasPermission {
-            CGRequestScreenCaptureAccess()
-        }
-
         let region = Prefs.shared.hotKeys[.region]?.display ?? ""
         if !HotKeyManager.shared.failed.isEmpty {
             Toast.show("Some hotkeys are already in use",

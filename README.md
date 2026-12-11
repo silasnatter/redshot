@@ -44,9 +44,39 @@ Requirements: macOS 14+, Xcode Command Line Tools.
 On first launch macOS asks for **Screen & System Audio Recording** permission
 (System Settings › Privacy & Security). Restart Redshot once after granting it.
 
-> Note: without a developer certificate the app is signed ad-hoc, so macOS forgets the permission after
-> every rebuild. Fix: create a self-signed certificate named "Redshot" (type: Code Signing) in Keychain Access;
-> `build.sh` picks it up automatically (or set `REDSHOT_SIGN_IDENTITY="Name"`).
+### Code signing & the permission
+
+macOS ties the Screen Recording permission to the app's code signature. With ad-hoc signing that is the
+binary's hash, so every rebuild looks like a new app and the permission is lost. `build.sh` therefore signs
+with a stable identity, in this order: `REDSHOT_SIGN_IDENTITY`, an Apple Development / Developer ID
+certificate, or a self-signed certificate named **"Redshot Code Signing"** in the login keychain.
+
+Create the self-signed certificate once:
+
+```sh
+cat > /tmp/redshot-cert.cfg <<'CFG'
+[req]
+distinguished_name = dn
+x509_extensions = ext
+prompt = no
+[dn]
+CN = Redshot Code Signing
+[ext]
+basicConstraints = critical,CA:false
+keyUsage = critical,digitalSignature
+extendedKeyUsage = critical,codeSigning
+CFG
+openssl req -x509 -newkey rsa:2048 -nodes -keyout /tmp/rs.key -out /tmp/rs.crt -days 3650 -config /tmp/redshot-cert.cfg
+openssl pkcs12 -export -legacy -inkey /tmp/rs.key -in /tmp/rs.crt -name "Redshot Code Signing" -out /tmp/rs.p12 -passout pass:redshot
+security import /tmp/rs.p12 -k ~/Library/Keychains/login.keychain-db -P redshot -T /usr/bin/codesign
+rm /tmp/rs.key /tmp/rs.p12
+```
+
+If the permission still seems "stuck" (Redshot is enabled in System Settings but keeps asking), reset it and grant it again:
+
+```sh
+tccutil reset ScreenCapture app.redshot.Redshot
+```
 
 ## Launch at login
 

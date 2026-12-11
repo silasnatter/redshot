@@ -1,4 +1,5 @@
 import AppKit
+import ScreenCaptureKit
 import UniformTypeIdentifiers
 
 /// NSMenuItem with a closure.
@@ -48,7 +49,7 @@ final class CaptureController {
                 }
             } catch {
                 busy = false
-                Output.showError(error)
+                handle(error)
             }
         }
     }
@@ -67,7 +68,7 @@ final class CaptureController {
                     deliver(capture)
                 }
             } catch {
-                Output.showError(error)
+                handle(error)
             }
         }
     }
@@ -89,7 +90,7 @@ final class CaptureController {
                     if let shot = shots.first { deliver(Capture(image: shot.image, scale: shot.scale, title: target.localizedName)) }
                 }
             } catch {
-                Output.showError(error)
+                handle(error)
             }
         }
     }
@@ -114,7 +115,7 @@ final class CaptureController {
                    let capture = ScreenCapturer.compose(rect: window.frame, from: shots, title: window.displayTitle) {
                     deliver(capture)
                 } else {
-                    Output.showError(error)
+                    handle(error)
                 }
             }
         }
@@ -159,16 +160,26 @@ final class CaptureController {
     // MARK: Delivery
 
     private func start() -> Bool {
+        // No CGPreflightScreenCaptureAccess() gate here: it keeps returning false until the app is
+        // restarted, even right after the permission was granted. We just try, and only explain
+        // the permission when ScreenCaptureKit actually refuses (see handle(_:)).
         guard !busy else { return false }
-        guard ScreenCapturer.hasPermission else {
-            requestPermission()
-            return false
-        }
         busy = true
         return true
     }
 
     private var askedForPermission = false
+
+    /// Shows the permission dialog for TCC refusals, a normal error alert otherwise.
+    private func handle(_ error: Error) {
+        let ns = error as NSError
+        let declined = ns.domain == SCStreamErrorDomain && ns.code == SCStreamError.userDeclined.rawValue
+        if declined || !ScreenCapturer.hasPermission {
+            requestPermission()
+        } else {
+            Output.showError(error)
+        }
+    }
 
     private func requestPermission() {
         if !askedForPermission {
@@ -178,7 +189,7 @@ final class CaptureController {
         NSApp.activate(ignoringOtherApps: true)
         let alert = NSAlert()
         alert.messageText = "Redshot needs Screen Recording permission"
-        alert.informativeText = "Allow Redshot under System Settings › Privacy & Security › Screen & System Audio Recording. You may have to restart Redshot afterwards."
+        alert.informativeText = "Allow Redshot under System Settings › Privacy & Security › Screen & System Audio Recording. If Redshot is already listed and enabled, remove it with the – button and add it again. Restart Redshot afterwards."
         alert.addButton(withTitle: "Open System Settings")
         alert.addButton(withTitle: "Later")
         if alert.runModal() == .alertFirstButtonReturn,

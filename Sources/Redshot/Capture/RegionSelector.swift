@@ -28,6 +28,7 @@ final class RegionSelector {
     private var unionFrame: CGRect { shots.reduce(CGRect.null) { $0.union($1.frame) } }
 
     static func run(shots: [ScreenShot], windows: [WindowInfo], completion: @escaping (Outcome) -> Void) {
+        current?.finish(.cancelled)
         let selector = RegionSelector(shots: shots, windows: windows, completion: completion)
         current = selector
         selector.begin()
@@ -53,8 +54,14 @@ final class RegionSelector {
         redraw()
     }
 
+    private var finished = false
+
     private func finish(_ outcome: Outcome) {
-        for o in overlays { o.orderOut(nil) }
+        guard !finished else { return }
+        finished = true
+        // AppKit may keep the windows alive a little longer and still deliver mouse events:
+        // disconnect them from this selector before letting go.
+        for o in overlays { o.tearDown() }
         overlays.removeAll()
         RegionSelector.current = nil
         NSCursor.arrow.set()
@@ -199,12 +206,19 @@ final class OverlayWindow: NSWindow {
 
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { true }
+
+    func tearDown() {
+        overlayView.detach()
+        ignoresMouseEvents = true
+        orderOut(nil)
+        close()
+    }
 }
 
 @MainActor
 final class OverlayView: NSView {
     let shot: ScreenShot
-    unowned let selector: RegionSelector
+    private weak var selector: RegionSelector?
     private let accent = NSColor(srgbRed: 0.95, green: 0.2, blue: 0.2, alpha: 1)
 
     init(shot: ScreenShot, selector: RegionSelector) {
@@ -218,9 +232,15 @@ final class OverlayView: NSView {
     override var acceptsFirstResponder: Bool { true }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
+    func detach() {
+        selector = nil
+        trackingAreas.forEach(removeTrackingArea)
+    }
+
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
         trackingAreas.forEach(removeTrackingArea)
+        guard selector != nil else { return }
         addTrackingArea(NSTrackingArea(rect: bounds, options: [.mouseMoved, .activeAlways, .inVisibleRect, .cursorUpdate],
                                        owner: self, userInfo: nil))
     }
@@ -234,15 +254,16 @@ final class OverlayView: NSView {
     }
 
     override func mouseMoved(with e: NSEvent) {
+        guard let selector else { return }
         if window?.isKeyWindow == false { window?.makeKey() }
         NSCursor.crosshair.set()
         selector.mouseMoved(to: globalPoint(e))
     }
-    override func mouseDown(with e: NSEvent) { selector.mouseDown(at: globalPoint(e)) }
-    override func mouseDragged(with e: NSEvent) { selector.mouseDragged(to: globalPoint(e)) }
-    override func mouseUp(with e: NSEvent) { selector.mouseUp(at: globalPoint(e)) }
-    override func rightMouseDown(with e: NSEvent) { selector.cancel() }
-    override func keyDown(with e: NSEvent) { selector.keyDown(e) }
+    override func mouseDown(with e: NSEvent) { selector?.mouseDown(at: globalPoint(e)) }
+    override func mouseDragged(with e: NSEvent) { selector?.mouseDragged(to: globalPoint(e)) }
+    override func mouseUp(with e: NSEvent) { selector?.mouseUp(at: globalPoint(e)) }
+    override func rightMouseDown(with e: NSEvent) { selector?.cancel() }
+    override func keyDown(with e: NSEvent) { selector?.keyDown(e) }
 
     // MARK: Drawing
 
@@ -250,7 +271,7 @@ final class OverlayView: NSView {
     private func local(_ p: CGPoint) -> CGPoint { CGPoint(x: p.x - shot.frame.minX, y: p.y - shot.frame.minY) }
 
     override func draw(_ dirtyRect: NSRect) {
-        guard let ctx = NSGraphicsContext.current?.cgContext else { return }
+        guard let ctx = NSGraphicsContext.current?.cgContext, let selector else { return }
 
         // Dim everything except the highlighted rect.
         let hole = selector.highlightRect.map(local)
@@ -326,6 +347,7 @@ final class OverlayView: NSView {
     }
 
     private func drawMagnifier(at mouse: CGPoint, ctx: CGContext) {
+        guard selector != nil else { return }
         let boxSize: CGFloat = 132
         let zoom: CGFloat = 8
         var box = CGRect(x: mouse.x + 24, y: mouse.y - boxSize - 24, width: boxSize, height: boxSize)

@@ -25,9 +25,17 @@ if [ ! -f build/AppIcon.icns ] || [ scripts/make-icon.swift -nt build/AppIcon.ic
 fi
 cp build/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 
-# Use a real signing identity if one exists (keeps the Screen Recording permission across rebuilds),
-# otherwise sign ad-hoc.
-IDENTITY="${REDSHOT_SIGN_IDENTITY:-$(security find-identity -v -p codesigning 2>/dev/null | awk -F'"' '/Redshot|Apple Development|Developer ID/ {print $2; exit}')}"
+# Sign with a stable identity so macOS keeps the Screen Recording permission across rebuilds.
+# Prefers REDSHOT_SIGN_IDENTITY, then a developer certificate, then the self-signed "Redshot Code Signing"
+# certificate (self-signed certs are listed as "not trusted" but work fine for local signing).
+# Falls back to ad-hoc signing (permission is lost after every rebuild).
+IDENTITY="${REDSHOT_SIGN_IDENTITY:-}"
+if [ -z "$IDENTITY" ]; then
+  IDENTITY="$(security find-identity -v -p codesigning 2>/dev/null | awk -F'"' '/Apple Development|Developer ID/ {print $2; exit}')"
+fi
+if [ -z "$IDENTITY" ]; then
+  IDENTITY="$(security find-identity -p codesigning 2>/dev/null | awk '/"Redshot Code Signing"/ {print $2; exit}')"
+fi
 codesign --force --deep --options runtime --sign "${IDENTITY:--}" --identifier app.redshot.Redshot "$APP"
 echo "Built $APP (signed with: ${IDENTITY:-ad-hoc})"
 
